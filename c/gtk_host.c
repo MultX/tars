@@ -1873,6 +1873,16 @@ static void menu_method_call(GDBusConnection *conn, const char *sender, const ch
     }
 }
 
+static void on_sni_watcher_appeared(GDBusConnection *conn, const char *name,
+                                    const char *owner, gpointer ud) {
+    (void)name; (void)owner; (void)ud;
+    const char *uniq = g_dbus_connection_get_unique_name(conn);
+    if (!uniq) return;
+    g_dbus_connection_call(conn, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                           "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+                           g_variant_new("(s)", uniq), NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
+}
+
 static void setup_sni_tray(App *app) {
     GError *err = NULL;
     app->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
@@ -1889,12 +1899,10 @@ static void setup_sni_tray(App *app) {
     g_dbus_node_info_unref(sni_info);
     g_dbus_node_info_unref(menu_info);
 
-    const char *uniq = g_dbus_connection_get_unique_name(app->bus);
-    if (uniq) {
-        g_dbus_connection_call(app->bus, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
-                               "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
-                               g_variant_new("(s)", uniq), NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
-    }
+    /* Automatically register now AND re-register whenever the bar/shell restarts */
+    g_bus_watch_name_on_connection(app->bus, "org.kde.StatusNotifierWatcher",
+                                   G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                   on_sni_watcher_appeared, NULL, app, NULL);
 }
 
 /* ==================== UI State & Refresh Helpers ==================== */
