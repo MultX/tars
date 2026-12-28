@@ -1,0 +1,36 @@
+namespace tars
+
+pub extern service NativeHost {
+    fn tinyasr_version() -> u32 = "tinyasr_version"
+    fn run_gui(
+        @ptr settings_path: [u8],
+        @ptr settings_json: [u8],
+        @ptr default_vad_path: [u8],
+        @ptr assets_dir: [u8],
+        force_hidden: i32
+    ) -> i32 = "tars_host_run"
+    fn bench_wav(
+        @ptr model_path: [u8],
+        @ptr vad_path: [u8],
+        @ptr wav_path: [u8],
+        @ptr language: [u8],
+        threads: u32
+    ) -> i32 = "tars_host_bench_wav"
+    fn ipc_send(
+        @ptr cmd: [u8],
+        auto_start: i32
+    ) -> i32 = "tars_ipc_send"
+}
+
+pub fn zbytes(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    b.push(0)
+    b
+}
+
+test "tinyasr library version is callable via FFI" {
+    provide { NativeHost } {
+        let ver = NativeHost.tinyasr_version()
+        assert ver >= 8
+    }
+}

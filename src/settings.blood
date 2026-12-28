@@ -1,0 +1,147 @@
+namespace tars
+
+@derive(std.Json)
+pub struct Settings {
+    model_path: str = ""
+    para_path: str = ""
+    vad_path: str = ""
+    language: str = "auto"
+    start_lang: str = ""
+    threads: i32 = 4
+    beam: i32 = 4
+    low_cpu: bool = false
+    context_title: str = ""
+    context_desc: str = ""
+    context_score: i32 = 15
+    mic_source: str = ""
+    sound_enabled: bool = true
+    sound_volume: i32 = 65
+    hud_enabled: bool = true
+    hud_position: str = "bottom-center"
+    hud_margin: i32 = 24
+    hud_show_text: bool = true
+    hud_hide_ms: i32 = 850
+    auto_paste: bool = true
+    auto_copy: bool = true
+    trailing_space: bool = false
+    start_hidden: bool = false
+    autostart: bool = false
+    max_history: i32 = 50
+}
+
+pub fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn valid_hud_position(pos: str) -> str {
+    match pos {
+        "bottom-center" => "bottom-center"
+        "top-center" => "top-center"
+        "bottom-left" => "bottom-left"
+        "bottom-right" => "bottom-right"
+        "top-left" => "top-left"
+        "top-right" => "top-right"
+        _ => "bottom-center"
+    }
+}
+
+pub fn sanitize_settings(s: Settings) -> Settings {
+    let lang = s.language.trim()
+    Settings {
+        model_path: s.model_path.trim(),
+        para_path: s.para_path.trim(),
+        vad_path: s.vad_path.trim(),
+        language: if lang.is_empty() { "auto" } else { lang },
+        start_lang: s.start_lang.trim(),
+        threads: clamp_i32(s.threads, 1, 32),
+        beam: clamp_i32(s.beam, 1, 8),
+        low_cpu: s.low_cpu,
+        context_title: s.context_title.trim(),
+        context_desc: s.context_desc.trim(),
+        context_score: clamp_i32(s.context_score, 5, 40),
+        mic_source: s.mic_source.trim(),
+        sound_enabled: s.sound_enabled,
+        sound_volume: clamp_i32(s.sound_volume, 10, 100),
+        hud_enabled: s.hud_enabled,
+        hud_position: valid_hud_position(s.hud_position.trim()),
+        hud_margin: clamp_i32(s.hud_margin, 8, 96),
+        hud_show_text: s.hud_show_text,
+        hud_hide_ms: clamp_i32(s.hud_hide_ms, 250, 3000),
+        auto_paste: s.auto_paste,
+        auto_copy: s.auto_copy,
+        trailing_space: s.trailing_space,
+        start_hidden: s.start_hidden,
+        autostart: s.autostart,
+        max_history: clamp_i32(s.max_history, 10, 200),
+    }
+}
+
+pub fn config_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) {
+        if !xdg.trim().is_empty() {
+            return std.path.join(xdg.trim(), "tars")
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    std.path.join(std.path.join(home, ".config"), "tars")
+}
+
+pub fn settings_path() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), "settings.json")
+}
+
+pub fn load_settings_from(path: str) -> Settings needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? { return Settings {} }
+    let parsed = std.json.decode<Settings>(text) ?? { return Settings {} }
+    sanitize_settings(parsed)
+}
+
+pub fn save_settings_to(path: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.path.parent(path)) is .Ok(parent) {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    let clean = sanitize_settings(s)
+    let body = "${std.json.encode<Settings>(clean)}\n"
+    let tmp = "${path}.tmp"
+    std.sys.write_text(tmp, body)?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+test "settings round-trip preserves fields and clamps bounds" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("tars-settings-")?
+        defer { let _ = try dir.close() }
+        let p = std.path.join(dir.path(), "settings.json")
+        let orig = Settings {
+            model_path: "/tmp/example/en-ru-uk.tzf",
+            para_path: "/tmp/example/tinypar.tpar",
+            language: "en,ru",
+            threads: 99,
+            beam: 0,
+            low_cpu: true,
+            context_title: "TARS, Omarchy, Blood",
+            context_score: 25,
+            hud_position: "top-right",
+            hud_margin: 4,
+            sound_volume: 140,
+            trailing_space: true,
+            autostart: true,
+            max_history: 120,
+        }
+        save_settings_to(p, orig)?
+        let loaded = load_settings_from(p)
+        assert loaded.model_path == "/tmp/example/en-ru-uk.tzf"
+        assert loaded.para_path == "/tmp/example/tinypar.tpar"
+        assert loaded.language == "en,ru"
+        assert loaded.threads == 32
+        assert loaded.beam == 1
+        assert loaded.low_cpu
+        assert loaded.context_title == "TARS, Omarchy, Blood"
+        assert loaded.hud_position == "top-right"
+        assert loaded.hud_margin == 8
+        assert loaded.sound_volume == 100
+        assert loaded.trailing_space
+        assert loaded.autostart
+        assert loaded.max_history == 120
+    }
+}

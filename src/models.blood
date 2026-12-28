@@ -1,0 +1,121 @@
+namespace tars
+
+pub fn model_search_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    if std.sys.Env.var("TARS_MODELS_DIR") is .Some(custom) {
+        if !custom.trim().is_empty() {
+            dirs.push(custom.trim())
+        }
+    }
+    if std.sys.Env.var("TINYASR_MODELS_DIR") is .Some(custom2) {
+        if !custom2.trim().is_empty() {
+            dirs.push(custom2.trim())
+        }
+    }
+    let xdg_data = match std.sys.Env.var("XDG_DATA_HOME") {
+        .Some(v) => if !v.trim().is_empty() { v.trim() } else {
+            std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".local/share")
+        }
+        .None => std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".local/share")
+    }
+    dirs.push(std.path.join(xdg_data, "tars/models"))
+    dirs.push(std.path.join(xdg_data, "tinyasr/models"))
+    if std.sys.Env.var("HOME") is .Some(home) {
+        if !home.trim().is_empty() {
+            dirs.push(std.path.join(home.trim(), "models"))
+        }
+    }
+    dirs
+}
+
+pub fn discover_models_in(dirs: [str], extra_path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen = Set.new<str>()
+    if !extra_path.is_empty() && (std.sys.Fs.exists(extra_path) ?? false) {
+        seen.insert(extra_path.clone())
+        out.push(extra_path.clone())
+    }
+    for dir in dirs {
+        let entries = std.sys.Fs.list(dir) ?? { continue }
+        let names: Vec<str> = []
+        for entry in entries {
+            if entry.name.ends_with(".tzf") {
+                names.push(entry.name.clone())
+            }
+        }
+        names.sort()
+        for name in names {
+            let full = std.path.join(dir, name)
+            if !seen.contains(full) {
+                seen.insert(full.clone())
+                out.push(move full)
+            }
+        }
+    }
+    out
+}
+
+pub fn find_or_unpack_vad(preferred: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !preferred.is_empty() && (std.sys.Fs.exists(preferred) ?? false) {
+        return .Some(preferred.clone())
+    }
+    if std.sys.Env.var("TARS_VAD") is .Some(v) {
+        if !v.trim().is_empty() && (std.sys.Fs.exists(v.trim()) ?? false) {
+            return .Some(v.trim())
+        }
+    }
+    if std.sys.Env.var("TINYASR_VAD") is .Some(v2) {
+        if !v2.trim().is_empty() && (std.sys.Fs.exists(v2.trim()) ?? false) {
+            return .Some(v2.trim())
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let in_models = std.path.join(home.trim(), "models/silero_vad.onnx")
+        if std.sys.Fs.exists(in_models) ?? false {
+            return .Some(move in_models)
+        }
+    }
+    let cache_root = match std.sys.Env.var("XDG_CACHE_HOME") {
+        .Some(v) => if !v.trim().is_empty() { v.trim() } else {
+            std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".cache")
+        }
+        .None => std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".cache")
+    }
+    let cache = std.path.join(cache_root, "tinyasr")
+    let plain = std.path.join(cache, "silero_vad.onnx")
+    if std.sys.Fs.exists(plain) ?? false {
+        return .Some(move plain)
+    }
+    let entries = std.sys.Fs.list(cache) ?? { return .None }
+    for entry in entries {
+        if entry.name.ends_with(".gz") {
+            let gz = std.path.join(cache, entry.name)
+            let cmd = std.sys.command("/bin/sh")
+            cmd.args = ["-c", "gzip -dc \"$1\" > \"$2.tmp\" && mv -f \"$2.tmp\" \"$2\"", "_", gz, plain.clone()]
+            cmd.stdout = .Null
+            cmd.stderr = .Null
+            let _ = std.sys.Process.run(cmd) ?? { continue }
+            if std.sys.Fs.exists(plain) ?? false {
+                return .Some(move plain)
+            }
+        }
+    }
+    .None
+}
+
+test "model discovery filters .tzf files and deduplicates" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("tars-models-")?
+        defer { let _ = try dir.close() }
+        let a = std.path.join(dir.path(), "b-model.tzf")
+        let b = std.path.join(dir.path(), "a-model.tzf")
+        let c = std.path.join(dir.path(), "notes.txt")
+        std.sys.write_text(a, "x")?
+        std.sys.write_text(b, "x")?
+        std.sys.write_text(c, "x")?
+        let found = discover_models_in([dir.path()], a)
+        assert found.len() == 2
+        assert found[0].ends_with("/b-model.tzf")
+        assert found[1].ends_with("/a-model.tzf")
+    }
+}

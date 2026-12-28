@@ -1,0 +1,25 @@
+# Compiled binary and Blood build artifacts
+/tars
+/.blood/
+*.o
+*.a
+*.so
+
+# Upstream TinyASR C library & header (fetched/built via scripts/build-libtinyasr.sh)
+vendor/
+
+# Speech models, VAD, and audio (never commit models or recordings)
+*.tzf
+*.tzf.gz
+*.tpar
+*.onnx
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.flac
+
+# Editor and local tooling
+.claude/
+.DS_Store
+*~

@@ -1,0 +1,47 @@
+Package {
+    name: "tars"
+    version: "0.2.0"
+    toolchain: "0.0.24"
+    entry: "tars.main"
+    ffi: Ffi {
+        symbols: [
+            "tinyasr_*",
+            "tars_host_run",
+            "tars_host_bench_wav",
+            "tars_ipc_send"
+        ]
+        linux: Link {
+            c_sources: ["c/gtk_host.c"]
+            include_dirs: ["vendor/include"]
+            c_flags: [
+                "-O2",
+                "-I/usr/include/gtk4-layer-shell",
+                "-I/usr/include/gtk-4.0",
+                "-I/usr/include/pango-1.0",
+                "-I/usr/include/fribidi",
+                "-I/usr/include/harfbuzz",
+                "-I/usr/include/gdk-pixbuf-2.0",
+                "-I/usr/include/cairo",
+                "-I/usr/include/graphene-1.0",
+                "-I/usr/lib/graphene-1.0/include",
+                "-I/usr/include/glib-2.0",
+                "-I/usr/lib/glib-2.0/include"
+            ]
+            lib_dirs: ["vendor/lib"]
+            libs: [
+                "gtk4-layer-shell",
+                "gtk-4",
+                "gio-2.0",
+                "gobject-2.0",
+                "glib-2.0",
+                "cairo",
+                "pango-1.0",
+                "pangocairo-1.0",
+                "tinyasr",
+                "m",
+                "pthread",
+                "dl"
+            ]
+        }
+    }
+}

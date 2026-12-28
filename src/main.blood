@@ -1,0 +1,182 @@
+namespace tars
+
+priv fn resolve_assets_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("TARS_APP_DIR") is .Some(d) {
+        if !d.trim().is_empty() && (std.sys.Fs.exists(d.trim()) ?? false) {
+            return d.trim()
+        }
+    }
+    if std.sys.Fs.exists("icons") ?? false {
+        return "."
+    }
+    if std.sys.Fs.exists("../icons") ?? false {
+        return ".."
+    }
+    "."
+}
+
+priv fn is_ipc_command(cmd: str) -> bool {
+    match cmd {
+        "start" => true
+        "stop" => true
+        "toggle" => true
+        "cancel" => true
+        "show" => true
+        "hide" => true
+        "status" => true
+        "quit" => true
+        "preview-hud" => true
+        "model" => true
+        _ => false
+    }
+}
+
+priv fn should_auto_start(cmd: str) -> i32 {
+    match cmd {
+        "start" => 1
+        "toggle" => 1
+        "show" => 1
+        "preview-hud" => 1
+        _ => 0
+    }
+}
+
+priv fn print_help() -> u8 needs { std.sys.Stdio } {
+    let msg =
+        "TARS — TinyASR Realtime Speech (Blood + GTK4 + TinyASR)\n\n"
+    let body =
+        "${msg}Usage:\n  tars [--hidden]            Start daemon (or focus existing window)\n  tars start|stop|toggle     Control dictation via Unix socket IPC\n  tars cancel|show|hide      Cancel recording or show/hide UI\n  tars preview-hud           Preview floating HUD overlay\n  tars model <file.tzf>      Switch .tzf model live\n  tars status|quit           Query daemon JSON status or shut down\n  tars bench <wav> [model.tzf] [lang] [threads]\n"
+    try {
+        std.sys.Stdio.write_out(body)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+priv fn run_cli(args: [str]) -> u8
+        needs { NativeHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.len() >= 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+        return print_help()
+    }
+
+    if args.len() >= 1 && is_ipc_command(args[0]) {
+        let cmd = if args[0] == "model" && args.len() >= 2 {
+            "model ${args[1]}"
+        } else {
+            args[0].clone()
+        }
+        let code = NativeHost.ipc_send(zbytes(cmd), should_auto_start(args[0]))
+        return if code == 0 { 0 } else { 1 }
+    }
+
+    let spath = settings_path()
+    let settings = load_settings_from(spath)
+    let vad = find_or_unpack_vad(settings.vad_path) ?? ""
+
+    if args.len() >= 2 && args[0] == "bench" {
+        let wav = args[1].clone()
+        let model = if args.len() >= 3 {
+            args[2].clone()
+        } else if !settings.model_path.is_empty() {
+            settings.model_path.clone()
+        } else {
+            let found = discover_models_in(model_search_dirs(), "")
+            if found.is_empty() { "" } else { found[0].clone() }
+        }
+        let lang = if args.len() >= 4 { args[3].clone() } else { "auto" }
+        let threads: u32 = if settings.threads > 0 { settings.threads.to_u32() } else { 4 }
+        if model.is_empty() {
+            std.sys.Stdio.eprintln("No .tzf model found. Pass path as 2nd argument or download one in Settings.")
+            return 2
+        }
+        let code = NativeHost.bench_wav(zbytes(model), zbytes(vad), zbytes(wav), zbytes(lang), threads)
+        return if code == 0 { 0 } else { 1 }
+    }
+
+    let force_hidden: i32 = 0
+    for a in args {
+        if a == "--hidden" { force_hidden = 1 }
+    }
+
+    if force_hidden == 0 {
+        if NativeHost.ipc_send(zbytes("show"), 0) == 0 {
+            return 0
+        }
+    }
+
+    let model = settings.model_path.clone()
+    if std.sys.Env.var("TARS_MODEL") is .Some(env_m) {
+        if !env_m.trim().is_empty() {
+            model = env_m.trim()
+        }
+    } else if std.sys.Env.var("TINYASR_MODEL") is .Some(env_m2) {
+        if !env_m2.trim().is_empty() {
+            model = env_m2.trim()
+        }
+    }
+    if model.is_empty() || !(std.sys.Fs.exists(model) ?? false) {
+        let found = discover_models_in(model_search_dirs(), "")
+        if !found.is_empty() {
+            model = found[0].clone()
+        } else {
+            model = ""
+        }
+    }
+
+    let effective = Settings {
+        model_path: model.clone(),
+        para_path: settings.para_path.clone(),
+        vad_path: settings.vad_path.clone(),
+        language: settings.language.clone(),
+        start_lang: settings.start_lang.clone(),
+        threads: settings.threads,
+        beam: settings.beam,
+        low_cpu: settings.low_cpu,
+        context_title: settings.context_title.clone(),
+        context_desc: settings.context_desc.clone(),
+        context_score: settings.context_score,
+        mic_source: settings.mic_source.clone(),
+        sound_enabled: settings.sound_enabled,
+        sound_volume: settings.sound_volume,
+        hud_enabled: settings.hud_enabled,
+        hud_position: settings.hud_position.clone(),
+        hud_margin: settings.hud_margin,
+        hud_show_text: settings.hud_show_text,
+        hud_hide_ms: settings.hud_hide_ms,
+        auto_paste: settings.auto_paste,
+        auto_copy: settings.auto_copy,
+        trailing_space: settings.trailing_space,
+        start_hidden: settings.start_hidden,
+        autostart: settings.autostart,
+        max_history: settings.max_history,
+    }
+
+    if model != settings.model_path && !model.is_empty() {
+        try {
+            save_settings_to(spath, effective)?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("tars: warning: could not save settings")
+            }
+        }
+    }
+
+    let effective_json = std.json.encode<Settings>(effective)
+    let assets = resolve_assets_dir()
+    let hidden_flag = if force_hidden == 1 || effective.start_hidden { 1 } else { 0 }
+    let code = NativeHost.run_gui(
+        zbytes(spath),
+        zbytes(effective_json),
+        zbytes(vad),
+        zbytes(assets),
+        hidden_flag
+    )
+    if code == 0 { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    provide { NativeHost, std.sys.Host } {
+        run_cli(std.os.args())
+    }
+}
