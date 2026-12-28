@@ -110,6 +110,6 @@ o.window("local\\.tars\\.app", {
 
 ## License
 
-TARS's own source code in this repository is licensed under the **MIT License** — see [LICENSE](LICENSE).
+Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`) — see [LICENSE](LICENSE), matching the upstream [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) engine.
 
-> **Note on upstream engine:** TARS links against [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) (not committed to this repository; built locally via `scripts/build-libtinyasr.sh`), which is licensed under `GPL-3.0-or-later`. Any distributed compiled binary that links `libtinyasr.a` must comply with the GPL-3.0 terms of `tinyasr`.
+Voice activity detection models use [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), downloaded separately on demand.
