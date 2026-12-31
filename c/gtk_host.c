@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -5228,6 +5229,16 @@ static void on_activate(GtkApplication *gapp, gpointer ud) {
 
 int tars_host_run(const char *settings_path, const char *settings_json,
                   const char *default_vad_path, const char *assets_dir, int force_hidden) {
+    char lock_path[512];
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    snprintf(lock_path, sizeof(lock_path), "%s/tars.lock", (rt && rt[0]) ? rt : "/tmp");
+    int lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        close(lock_fd);
+        if (!force_hidden) (void)tars_ipc_send("show", 0);
+        return 0;
+    }
+
     App *app = g_new0(App, 1);
     pthread_mutex_init(&app->model_mu, NULL);
     app->ipc_fd = -1;
@@ -5286,5 +5297,6 @@ int tars_host_run(const char *settings_path, const char *settings_json,
     pthread_mutex_unlock(&app->model_mu);
     pthread_mutex_destroy(&app->model_mu);
     g_object_unref(gapp);
+    if (lock_fd >= 0) close(lock_fd);
     return status;
 }
